@@ -12,14 +12,14 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
-from analysis import chunk_by_words
-from extract import extract_pages
-from graph_builder import build_graph
-from relations import aggregate, extract_edges
+from .analysis import chunk_by_words
+from .extract import extract_pages
+from .graph_builder import build_graph
+from .relations import aggregate, extract_edges
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
-UPLOADS = ROOT / "uploads"
+UPLOADS = Path("/tmp/uploads")
 UPLOADS.mkdir(exist_ok=True)
 
 app = FastAPI(title="Relationship Web")
