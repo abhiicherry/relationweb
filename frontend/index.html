@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Relationship Web</title>
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<style>
+:root {
+  --bg: #faf9f5;
+  --surface: #ffffff;
+  --surface-2: #f4f2ea;
+  --border: #e6e2d6;
+  --text: #3d3929;
+  --muted: #7a7566;
+  --accent: #cc785c;
+  --accent-hover: #b8694d;
+  --accent-soft: #f5e6de;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; height: 100vh; display: flex; flex-direction: column;
+  background: var(--bg); color: var(--text);
+  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px; line-height: 1.5;
+}
+header {
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  padding: 14px 22px; display: flex; flex-wrap: wrap; gap: 14px;
+  align-items: center; justify-content: space-between;
+}
+.brand {
+  font-family: ui-serif, Georgia, "Times New Roman", serif;
+  font-size: 20px; font-weight: 500; letter-spacing: -0.2px;
+}
+.brand span { color: var(--accent); font-style: italic; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+input[type=file], input[type=text] {
+  background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  padding: 8px 12px; border-radius: 10px; font-size: 13px; font-family: inherit;
+}
+input[type=text]:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+button {
+  background: var(--accent); color: #fff; border: none; padding: 9px 16px;
+  border-radius: 10px; font-size: 13px; font-weight: 500; cursor: pointer;
+  font-family: inherit; transition: background .15s;
+}
+button:hover { background: var(--accent-hover); }
+button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
+button.ghost:hover { background: var(--surface-2); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.status { font-size: 12px; color: var(--muted); min-width: 120px; }
+.stats { font-size: 12px; color: var(--muted); display: flex; gap: 16px; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); align-items: center; flex-wrap: wrap; }
+.legend i {
+  display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+  margin-right: 6px; vertical-align: middle;
+}
+#main { flex: 1; display: flex; min-height: 0; }
+#graph {
+  flex: 1; position: relative;
+  background:
+    radial-gradient(circle at 1px 1px, #e6e2d6 1px, transparent 0) 0 0 / 28px 28px,
+    var(--bg);
+}
+#empty {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-size: 15px; font-family: ui-serif, Georgia, serif; font-style: italic;
+  pointer-events: none;
+}
+#sidebar {
+  width: 340px; background: var(--surface); border-left: 1px solid var(--border);
+  padding: 20px; overflow-y: auto;
+}
+#sidebar h3 {
+  margin: 0 0 12px; font-family: ui-serif, Georgia, serif;
+  font-size: 16px; font-weight: 500;
+}
+.section-title { margin-top: 26px; }
+.card {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 12px; padding: 12px 14px; margin-bottom: 8px;
+}
+.card .title { font-weight: 600; margin-bottom: 4px; color: var(--text); }
+.badge {
+  display: inline-block; font-size: 11px; padding: 2px 9px;
+  border-radius: 999px; color: #fff; font-weight: 500;
+}
+.muted { color: var(--muted); font-size: 12px; }
+.rel { color: var(--accent); font-size: 12px; font-weight: 500; }
+@media (max-width: 800px) {
+  #main { flex-direction: column; }
+  #sidebar { width: auto; max-height: 40vh; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span>Relation</span> Web</div>
+  <div class="controls">
+    <input type="file" id="pdfInput" accept="application/pdf">
+    <button id="analyzeBtn">Build graph</button>
+    <input type="text" id="filterInput" placeholder="Filter by name...">
+    <button class="ghost" id="fitBtn">Fit view</button>
+    <span id="statusText" class="status">Ready</span>
+  </div>
+  <div class="stats" id="statsText"></div>
+  <div class="legend" id="legend"></div>
+</header>
+
+<div id="main">
+  <div id="graph"><div id="empty">Upload a PDF to see its relationship web.</div></div>
+  <aside id="sidebar">
+    <h3>Selected entity</h3>
+    <div id="details" class="muted">Click any node to see its direct connections and source pages.</div>
+
+    <h3 class="section-title">Top links by score</h3>
+    <div id="ranking" class="muted">Build a graph to see the ranking.</div>
+  </aside>
+</div>
+
+<script>
+const GROUP_COLORS = {
+  person: "#cc785c", company: "#6a9bcc", address: "#c9a227",
+  date: "#788c5d", id: "#8b7fb8", other: "#9c978a"
+};
+const GROUP_LABELS = {
+  person: "People", company: "Companies", address: "Addresses",
+  date: "Dates", id: "Registration IDs", other: "Other"
+};
+
+const nodesDS = new vis.DataSet([]);
+const edgesDS = new vis.DataSet([]);
+let network = null;
+let rawNodes = [];
+let rawEdges = [];
+
+// Escape anything from the PDF before it goes into HTML.
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function colorFor(group) {
+  return GROUP_COLORS[group] || GROUP_COLORS.other;
+}
+
+function prettyRelation(rel) {
+  return String(rel || "").replace(/_/g, " ");
+}
+
+function buildLegend() {
+  document.getElementById("legend").innerHTML = Object.keys(GROUP_COLORS).map(g =>
+    `<span><i style="background:${colorFor(g)}"></i>${GROUP_LABELS[g]}</span>`
+  ).join("");
+}
+
+function setStats(nodes, edges, chunks) {
+  document.getElementById("statsText").innerHTML =
+    `<span>Nodes ${nodes}</span><span>Edges ${edges}</span><span>Chunks ${chunks}</span>`;
+}
+
+function initNetwork() {
+  const container = document.getElementById("graph");
+  network = new vis.Network(container, { nodes: nodesDS, edges: edgesDS }, {
+    autoResize: true,
+    nodes: {
+      shape: "dot",
+      size: 16,
+      borderWidth: 2,
+      borderWidthSelected: 4,
+      font: { color: "#3d3929", size: 13, face: "ui-sans-serif, system-ui", strokeWidth: 4, strokeColor: "#faf9f5" },
+      shadow: { enabled: true, color: "rgba(61,57,41,.12)", size: 8, x: 0, y: 2 }
+    },
+    edges: {
+      color: { color: "#cfc9b8", highlight: "#cc785c", hover: "#b8b09c" },
+      smooth: { type: "continuous" },
+      font: { color: "#7a7566", size: 10, strokeWidth: 3, strokeColor: "#faf9f5", align: "middle" }
+    },
+    physics: {
+      solver: "forceAtlas2Based",
+      forceAtlas2Based: {
+        gravitationalConstant: -60, centralGravity: 0.01,
+        springLength: 130, springConstant: 0.06, avoidOverlap: 0.6
+      },
+      stabilization: { iterations: 250, fit: true },
+      maxVelocity: 40,
+      minVelocity: 0.75
+    },
+    interaction: { hover: true, tooltipDelay: 150, navigationButtons: false, keyboard: false }
+  });
+
+  network.on("click", onNodeClick);
+  network.on("hoverNode", () => { container.style.cursor = "pointer"; });
+  network.on("blurNode", () => { container.style.cursor = "default"; });
+}
+
+// Lock the layout once it settles, so nodes stop drifting.
+function freezeAfterLayout() {
+  network.once("stabilizationIterationsDone", () => {
+    network.setOptions({ physics: false });
+    network.fit({ animation: { duration: 600, easingFunction: "easeInOutQuad" } });
+  });
+}
+
+function onNodeClick(params) {
+  const panel = document.getElementById("details");
+  if (!params.nodes.length) {
+    panel.innerHTML = `<span class="muted">Click any node to see its direct connections and source pages.</span>`;
+    return;
+  }
+
+  const id = params.nodes[0];
+  const node = rawNodes.find(n => n.id === id);
+  const links = rawEdges.filter(e => e.from === id || e.to === id);
+  const group = node ? node.group : "other";
+
+  const cards = links.map(e => {
+    const otherId = e.from === id ? e.to : e.from;
+    const other = rawNodes.find(n => n.id === otherId);
+    const pages = e.pages.length ? `Pages ${e.pages.join(", ")}` : "";
+    return `
+      <div class="card">
+        <div class="title">${esc(other ? other.label : otherId)}</div>
+        <div class="rel">${esc(prettyRelation(e.label))} · score ${esc(e.score)}${e.value > 1 ? ` · ${e.value}x` : ""}</div>
+        <div class="muted">${esc(pages)}</div>
+      </div>`;
+  }).join("");
+
+  panel.innerHTML = `
+    <div class="card">
+      <div class="title">${esc(node ? node.label : id)}</div>
+      <span class="badge" style="background:${colorFor(group)}">${esc(GROUP_LABELS[group] || "Other")}</span>
+      <div class="muted" style="margin-top:6px">
+        ${links.length} direct link${links.length === 1 ? "" : "s"}
+      </div>
+    </div>
+    ${cards || `<span class="muted">No links for this entity.</span>`}`;
+}
+
+function renderRanking() {
+  const top = [...rawEdges].sort((a, b) => b.score - a.score).slice(0, 10);
+  document.getElementById("ranking").innerHTML = top.length
+    ? top.map((e, i) => {
+        const from = rawNodes.find(n => n.id === e.from)?.label ?? e.from;
+        const to = rawNodes.find(n => n.id === e.to)?.label ?? e.to;
+        return `
+          <div class="card">
+            <div class="title">${i + 1}. ${esc(from)} → ${esc(to)}</div>
+            <div class="rel">${esc(prettyRelation(e.label))} · score ${esc(e.score)}</div>
+            <div class="muted">found ${e.value}x · pages ${esc(e.pages.join(", "))}</div>
+          </div>`;
+      }).join("")
+    : `<span class="muted">No links.</span>`;
+}
+
+function applyFilter() {
+  const q = document.getElementById("filterInput").value.trim().toLowerCase();
+
+  if (!q) {
+    nodesDS.update(rawNodes.map(n => ({ id: n.id, hidden: false })));
+    edgesDS.update(rawEdges.map(e => ({ id: e.id, hidden: false })));
+    return;
+  }
+
+  const matched = new Set(rawNodes.filter(n => n.label.toLowerCase().includes(q)).map(n => n.id));
+  const visibleEdges = rawEdges.filter(e => matched.has(e.from) || matched.has(e.to));
+  const visibleNodes = new Set(matched);
+  visibleEdges.forEach(e => { visibleNodes.add(e.from); visibleNodes.add(e.to); });
+
+  const visibleEdgeIds = new Set(visibleEdges.map(e => e.id));
+  nodesDS.update(rawNodes.map(n => ({ id: n.id, hidden: !visibleNodes.has(n.id) })));
+  edgesDS.update(rawEdges.map(e => ({ id: e.id, hidden: !visibleEdgeIds.has(e.id) })));
+}
+
+// Expects: { filename, nodes, edges, stats: {nodes_count, edges_count}, chunks_count }
+function loadGraph(data) {
+  rawNodes = (data.nodes || []).map(n => {
+    const group = n.group || "other";
+    return {
+      id: n.id,
+      label: n.label,
+      group,
+      color: {
+        background: colorFor(group),
+        border: "#faf9f5",
+        highlight: { background: colorFor(group), border: "#3d3929" }
+      },
+      title: `${n.label} (${GROUP_LABELS[group] || "Other"})`
+    };
+  });
+
+  rawEdges = (data.edges || []).map((e, i) => ({
+    id: e.id || `e${i}`,
+    from: e.from,
+    to: e.to,
+    label: prettyRelation(e.label),
+    value: e.value || 1,
+    score: e.score ?? 0,
+    pages: e.pages || [],
+    width: Math.min(1 + (e.value || 1) * 0.6, 5),
+    title: `${prettyRelation(e.label)} · score ${e.score ?? "-"} · found ${e.value || 1}x`
+  }));
+
+  document.getElementById("empty").style.display = rawNodes.length ? "none" : "flex";
+
+  nodesDS.clear();
+  edgesDS.clear();
+  nodesDS.add(rawNodes);
+  edgesDS.add(rawEdges);
+
+  if (!network) {
+    initNetwork();
+  } else {
+    network.setOptions({ physics: { enabled: true } });
+  }
+  freezeAfterLayout();
+
+  const s = data.stats || {};
+  setStats(s.nodes_count ?? rawNodes.length, s.edges_count ?? rawEdges.length, data.chunks_count ?? 0);
+  document.getElementById("details").innerHTML =
+    `<span class="muted">Click any node to see its direct connections and source pages.</span>`;
+  renderRanking();
+}
+
+async function uploadAndAnalyze() {
+  const fileInput = document.getElementById("pdfInput");
+  const btn = document.getElementById("analyzeBtn");
+  const status = document.getElementById("statusText");
+
+  if (!fileInput.files.length) {
+    status.textContent = "Choose a PDF first.";
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", fileInput.files[0]);
+
+  btn.disabled = true;
+  status.textContent = "Processing PDF...";
+  try {
+    const res = await fetch("/api/analyze-pdf", { method: "POST", body: formData });
+    const data = await res.json();
+    if (!res.ok) {
+      status.textContent = data.detail || "Failed to analyze PDF.";
+      return;
+    }
+    loadGraph(data);
+    status.textContent = `Done: ${data.filename}`;
+  } catch (err) {
+    status.textContent = "Can't reach the backend. Is the server running?";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("analyzeBtn").addEventListener("click", uploadAndAnalyze);
+document.getElementById("filterInput").addEventListener("input", applyFilter);
+document.getElementById("fitBtn").addEventListener("click", () => {
+  if (network) network.fit({ animation: true });
+});
+
+buildLegend();
+setStats(0, 0, 0);
+</script>
+</body>
+</html>
