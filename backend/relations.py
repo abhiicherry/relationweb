@@ -10,8 +10,8 @@ from itertools import combinations
 
 import spacy
 
-from analysis import chunk_by_words
-from extract import extract_pages
+from .analysis import chunk_by_words
+from .extract import extract_pages
 
 nlp = spacy.load("en_core_web_sm")
 

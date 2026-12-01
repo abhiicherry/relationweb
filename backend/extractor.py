@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from itertools import combinations
 
-from extractor import extract_pages
+from .extractor import extract_pages
 
 STOPWORDS = {
     "the", "and", "for", "that", "this", "with", "from", "was", "were", "are", "is",
