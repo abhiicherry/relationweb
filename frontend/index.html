@@ -273,13 +273,25 @@ function applyFilter() {
   edgesDS.update(rawEdges.map(e => ({ id: e.id, hidden: !visibleEdgeIds.has(e.id) })));
 }
 
-const REVEAL_NODE_MS = 90;   // delay between node reveals
-const REVEAL_EDGE_MS = 120;  // delay between edge reveals
+
+const REVEAL_NODE_MS = 90;
+const REVEAL_EDGE_MS = 120;
 let revealTimers = [];
 
 function cancelReveal() {
   revealTimers.forEach(clearTimeout);
   revealTimers = [];
+}
+
+// Same color when idle, hovered, or selected. Only the border changes on selection.
+function nodeColor(group) {
+  const c = colorFor(group);
+  return {
+    background: c,
+    border: "#faf9f5",
+    highlight: { background: c, border: "#3d3929" },
+    hover: { background: c, border: "#faf9f5" }
+  };
 }
 
 function loadGraph(data) {
@@ -291,11 +303,7 @@ function loadGraph(data) {
       id: n.id,
       label: n.label,
       group,
-      color: {
-        background: colorFor(group),
-        border: "#faf9f5",
-        highlight: { background: colorFor(group), border: "#3d3929" }
-      },
+      color: nodeColor(group),
       title: `${n.label} (${GROUP_LABELS[group] || "Other"})`
     };
   });
@@ -323,11 +331,10 @@ function loadGraph(data) {
     network.setOptions({ physics: { enabled: true } });
   }
 
-  // Start with everything hidden in the layout, then reveal step by step.
-  // Adding hidden nodes lets the physics place them before they appear.
+  // Nodes and edges start hidden. Physics still runs on them,
+  // so the layout is ready when each one appears.
   nodesDS.add(rawNodes.map(n => ({ ...n, hidden: true })));
   edgesDS.add(rawEdges.map(e => ({ ...e, hidden: true })));
-  freezeAfterLayout();
 
   const s = data.stats || {};
   setStats(s.nodes_count ?? rawNodes.length, s.edges_count ?? rawEdges.length, data.chunks_count ?? 0);
@@ -340,9 +347,10 @@ function loadGraph(data) {
 
 function revealSequentially() {
   let t = 0;
+
   rawNodes.forEach(n => {
     revealTimers.push(setTimeout(() => {
-      nodesDS.update({ id: n.id, hidden: false });
+      nodesDS.update({ id: n.id, hidden: false, color: n.color });
     }, t));
     t += REVEAL_NODE_MS;
   });
@@ -350,11 +358,14 @@ function revealSequentially() {
   rawEdges.forEach(e => {
     revealTimers.push(setTimeout(() => {
       edgesDS.update({ id: e.id, hidden: false });
-      // Keep the view framed as the graph grows.
-      if (network) network.fit({ animation: { duration: 300, easingFunction: "easeInOutQuad" } });
     }, t));
     t += REVEAL_EDGE_MS;
   });
+
+  // Frame the finished graph once, not on every step.
+  revealTimers.push(setTimeout(() => {
+    if (network) network.fit({ animation: { duration: 600, easingFunction: "easeInOutQuad" } });
+  }, t));
 }
 
 async function uploadAndAnalyze() {
