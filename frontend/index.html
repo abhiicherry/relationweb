@@ -273,8 +273,18 @@ function applyFilter() {
   edgesDS.update(rawEdges.map(e => ({ id: e.id, hidden: !visibleEdgeIds.has(e.id) })));
 }
 
-// Expects: { filename, nodes, edges, stats: {nodes_count, edges_count}, chunks_count }
+const REVEAL_NODE_MS = 90;   // delay between node reveals
+const REVEAL_EDGE_MS = 120;  // delay between edge reveals
+let revealTimers = [];
+
+function cancelReveal() {
+  revealTimers.forEach(clearTimeout);
+  revealTimers = [];
+}
+
 function loadGraph(data) {
+  cancelReveal();
+
   rawNodes = (data.nodes || []).map(n => {
     const group = n.group || "other";
     return {
@@ -306,14 +316,17 @@ function loadGraph(data) {
 
   nodesDS.clear();
   edgesDS.clear();
-  nodesDS.add(rawNodes);
-  edgesDS.add(rawEdges);
 
   if (!network) {
     initNetwork();
   } else {
     network.setOptions({ physics: { enabled: true } });
   }
+
+  // Start with everything hidden in the layout, then reveal step by step.
+  // Adding hidden nodes lets the physics place them before they appear.
+  nodesDS.add(rawNodes.map(n => ({ ...n, hidden: true })));
+  edgesDS.add(rawEdges.map(e => ({ ...e, hidden: true })));
   freezeAfterLayout();
 
   const s = data.stats || {};
@@ -321,6 +334,27 @@ function loadGraph(data) {
   document.getElementById("details").innerHTML =
     `<span class="muted">Click any node to see its direct connections and source pages.</span>`;
   renderRanking();
+
+  revealSequentially();
+}
+
+function revealSequentially() {
+  let t = 0;
+  rawNodes.forEach(n => {
+    revealTimers.push(setTimeout(() => {
+      nodesDS.update({ id: n.id, hidden: false });
+    }, t));
+    t += REVEAL_NODE_MS;
+  });
+
+  rawEdges.forEach(e => {
+    revealTimers.push(setTimeout(() => {
+      edgesDS.update({ id: e.id, hidden: false });
+      // Keep the view framed as the graph grows.
+      if (network) network.fit({ animation: { duration: 300, easingFunction: "easeInOutQuad" } });
+    }, t));
+    t += REVEAL_EDGE_MS;
+  });
 }
 
 async function uploadAndAnalyze() {
@@ -355,6 +389,7 @@ async function uploadAndAnalyze() {
 }
 
 document.getElementById("analyzeBtn").addEventListener("click", uploadAndAnalyze);
+document.getElementById("pdfInput").addEventListener("change", uploadAndAnalyze);
 document.getElementById("filterInput").addEventListener("input", applyFilter);
 document.getElementById("fitBtn").addEventListener("click", () => {
   if (network) network.fit({ animation: true });
